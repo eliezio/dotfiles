@@ -2,7 +2,7 @@
 
 add_newline = false
 
-format = "$os$directory$git_branch$git_state$git_status$line_break$character"
+format = "$os${custom.git_repo}$directory$git_branch$git_state$git_status$line_break$character"
 right_format = "$cmd_duration"
 
 [os]
@@ -15,6 +15,18 @@ Arch = "󰣇"
 Manjaro = "󰣇"
 EndeavourOS = "󰣇"
 Macos = ""
+
+[custom.git_repo]
+shell = ["sh"]
+when = true
+require_repo = true
+command = '''
+{ read -r d; read -r c; } <<EOF
+$(git rev-parse --path-format=absolute --git-dir --git-common-dir)
+EOF
+[ "$d" = "$c" ] || { c=${c%/.git}; c=${c%.git}; echo "${c##*/}"; }
+'''
+format = "([$output 󰙅](bold blue) )"
 
 [directory]
 format = "[$path](cyan) "
