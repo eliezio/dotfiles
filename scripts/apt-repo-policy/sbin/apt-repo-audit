@@ -15,6 +15,17 @@ err()  { echo "apt-repo-audit: ERROR: $*" >&2; fail=1; }
 warn() { echo "apt-repo-audit: warning: $*" >&2; }
 
 debian_host() { case $1 in deb.debian.org|security.debian.org|*.debian.org) return 0;; esac; return 1; }
+# True when Debian still supplies a version of $1 at priority >= 0. A Debian
+# copy pinned below 0 was replaced on purpose (apt-repo-allow --replace-debian),
+# so it no longer competes. Reads apt's effective priorities, not the pin files.
+debian_live() {
+	apt-cache policy "$1" 2>/dev/null | awk '
+		/Version table:/ { t = 1; next }
+		!t { next }
+		$2 ~ /:\/\// || $2 ~ /^\// { if (prio >= 0 && $2 ~ /:\/\/[a-z.]*debian\.org\//) found = 1; next }
+		{ prio = $NF + 0 }      # version line: "[***] <version> <priority>"
+		END { exit !found }'
+}
 uri_host()    { sed -E 's|^[a-z0-9+]+://||; s|^[^@/]*@||; s|[/:].*||' <<<"$1"; }
 
 # --- 1. legacy one-line format ---------------------------------------------
@@ -89,10 +100,9 @@ for h in "${!hosts[@]}"; do
 		warn "${hosts[$h]}: $h has no allow-list, so every package from it is blocked. Run: apt-repo-allow --list $h"
 		continue
 	fi
-	[ -n "$ROOT" ] && continue      # collision check needs the live apt cache
 	for p in $(awk '/^Package:/ && $2 != "*" { for (i = 2; i <= NF; i++) print $i }' $prefs); do
-		apt-cache madison "$p" 2>/dev/null | grep -qE '://[a-z.]*debian\.org/' &&
-			err "allow-list for $h contains '$p', which Debian also ships: the repo could replace the Debian package"
+		debian_live "$p" &&
+			err "allow-list for $h contains '$p', which Debian also ships: the repo could replace the Debian package. If that is intended, pin Debian's copy out: apt-repo-allow --replace-debian"
 	done
 done
 

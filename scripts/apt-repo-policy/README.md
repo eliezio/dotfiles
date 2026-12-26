@@ -16,11 +16,19 @@ Every repository that isn't Debian's must:
 3. **List its `Components:`**. A flat repository can't be scoped to one component.
 4. **Supply only allow-listed packages.** `zz-default-deny.pref` gives every
    non-Debian origin priority -1. A repository supplies nothing until
-   `apt-repo-allow` names the packages it may provide, and a name that Debian
-   also ships can never be allowed. This makes the policy fail closed: if you
-   add a repository and forget the rest, nothing gets installed from it.
+   `apt-repo-allow` names the packages it may provide. This makes the policy
+   fail closed: if you add a repository and forget the rest, nothing gets
+   installed from it.
+5. **Not compete with Debian.** A name Debian also ships is refused, because
+   dpkg knows packages by name alone: at equal priority APT installs whichever
+   version is higher, silently swapping one for the other. When the repository's
+   package is different software that happens to share Debian's name, use
+   `apt-repo-allow --replace-debian`. It allows the name and pins Debian's copy
+   to -1, so only the repository supplies it.
 
-`apt-repo-audit` checks points 1 to 4, plus the pin files themselves. It runs
+`apt-repo-audit` checks points 1 to 5, plus the pin files themselves. For
+point 5 it reads apt's effective priorities (`apt-cache policy`), not the pin
+files: a Debian copy pinned below 0 counts as replaced, however it was pinned. It runs
 after every successful `apt update` through `APT::Update::Post-Invoke-Success`.
 It only warns, so it never blocks unattended-upgrades.
 
@@ -72,6 +80,17 @@ sudo apt-repo-allow example apt.example.com example-tool example-tool-cli
 
 sudo apt install example-tool
 ```
+
+If `--list` marks a package `COLLIDES with Debian` and the repository's package
+is different software with the same name (pkgs.superlogical.com's `rex` is a
+multiplexer; Debian's `rex` is a Perl deployment tool), replace Debian's:
+
+```sh
+sudo apt-repo-allow --replace-debian rex pkgs.superlogical.com rex
+```
+
+You can't have both installed. If you need Debian's package, leave the
+repository's blocked.
 
 The host is the hostname in `URIs:`, which is what APT's `origin` pin matches.
 Two repositories on the same host, such as Claude Code and Claude Desktop on

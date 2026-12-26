@@ -32,7 +32,24 @@ expect() {    # expect <exit-code> <grep-pattern|-> <description> -- cmd...
 		failed=$((failed + 1)); echo "FAIL $desc (exit $got, want $want)"; sed 's/^/     /' <<<"$out"
 	fi
 }
-audit() { APT_REPO_POLICY_ROOT=$R "$AUDIT"; }
+# The audit's collision check asks apt-cache; this stub answers from $R/apt-cache/<cmd>/<pkg>
+# (no file = apt knows no such package), so audit cases never depend on the host's apt state.
+mkdir -p $WORK/bin
+printf '#!/bin/sh\n[ -f "$STUB/$1/$2" ] && cat "$STUB/$1/$2"; exit 0\n' >$WORK/bin/apt-cache; chmod +x $WORK/bin/apt-cache
+audit() { APT_REPO_POLICY_ROOT=$R STUB=$R/apt-cache PATH=$WORK/bin:$PATH "$AUDIT"; }
+policy() {    # policy <pkg> <debian-priority>: Debian offers <pkg> at that priority, acme at 500
+	mkdir -p $R/apt-cache/policy
+	cat >$R/apt-cache/policy/$1 <<-EOF
+	$1:
+	  Installed: (none)
+	  Candidate: 2.0
+	  Version table:
+	     2.0 $2
+	        500 http://deb.debian.org/debian trixie/main amd64 Packages
+	     1.0 500
+	         -1 https://apt.acme.example/debian stable/main amd64 Packages
+	EOF
+}
 allow() { APT_REPO_POLICY_ROOT=$R APT_REPO_POLICY_LISTS=$R/lists "$ALLOW" "$@"; }
 
 fixture clean;     expect 0 'OK (1 third-party'  "clean tree passes" -- audit
@@ -77,6 +94,12 @@ fixture twofiles;  printf 'Types: deb\nURIs: https://b.example/\nSuites: s\nComp
                    expect 1 'b.sources: no Signed-By' "stanzas in separate files are not merged" -- audit
                    expect 1 'b.example has no allow-list' "every file's host is counted" -- audit
 
+fixture collide;   policy acme-tool 500
+                   expect 1 "contains 'acme-tool', which Debian also ships" "allow-listed name Debian still supplies is rejected" -- audit
+
+fixture replaced;  policy acme-tool -1
+                   expect 0 'OK (1 third-party' "Debian copy pinned below 0 counts as replaced" -- audit
+
 fixture hook;     expect 0 '^$' "--hook is silent when clean" -- env APT_REPO_POLICY_ROOT=$R "$AUDIT" --hook
 
 fixture allow1
@@ -89,5 +112,13 @@ mkdir -p $R/lists; printf 'Package: acme-tool\n\nPackage: acme-extra\n\nPackage:
 expect 0 'acme-extra *blocked' "--list shows unlisted package as blocked" -- allow --list apt.acme.example
 expect 0 'acme-tool *allowed'  "--list shows allowed package"             -- allow --list apt.acme.example
 expect 0 'bash *COLLIDES'      "--list flags Debian collisions"           -- allow --list apt.acme.example
+
+# Debian-name cases use the real apt-cache, like "allow refuses a Debian name" above
+expect 1 'ships none of'       "--replace-debian with no Debian name is refused" -- allow --replace-debian acme apt.acme.example acme-tool
+expect 0 'wrote'               "--replace-debian allows a Debian name"     -- allow --replace-debian acme apt.acme.example acme-tool bash
+expect 0 '^Package: acme-tool bash$' "allow record lists every package"   -- cat $R/etc/apt/preferences.d/50-acme.pref
+expect 0 '^Package: bash$'     "deny record lists only the Debian name"    -- cat $R/etc/apt/preferences.d/50-acme.pref
+expect 0 'release o=Debian'    "deny record pins Debian's copy"            -- cat $R/etc/apt/preferences.d/50-acme.pref
+expect 0 "bash *allowed, replaces Debian's" "--list shows the replacement" -- allow --list apt.acme.example
 
 echo "$pass passed, $failed failed"; [ $failed -eq 0 ]

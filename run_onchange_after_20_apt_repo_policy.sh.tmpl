@@ -15,7 +15,9 @@ set -euo pipefail
 # 50-brave.pref: {{ include "scripts/apt-repo-policy/etc/apt/preferences.d/50-brave.pref" | sha256sum }}
 # 50-chrome.pref: {{ include "scripts/apt-repo-policy/etc/apt/preferences.d/50-chrome.pref" | sha256sum }}
 # 50-docker.pref: {{ include "scripts/apt-repo-policy/etc/apt/preferences.d/50-docker.pref" | sha256sum }}
+# 50-gl-runner.pref: {{ include "scripts/apt-repo-policy/etc/apt/preferences.d/50-gl-runner.pref" | sha256sum }}
 # 50-netbird.pref: {{ include "scripts/apt-repo-policy/etc/apt/preferences.d/50-netbird.pref" | sha256sum }}
+# 50-rex.pref: {{ include "scripts/apt-repo-policy/etc/apt/preferences.d/50-rex.pref" | sha256sum }}
 # zz-default-deny.pref: {{ include "scripts/apt-repo-policy/etc/apt/preferences.d/zz-default-deny.pref" | sha256sum }}
 
 sudo {{ .chezmoi.sourceDir | quote }}/scripts/apt-repo-policy/install.sh

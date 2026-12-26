@@ -1,0 +1,11 @@
+# apt-repo-policy: packages pkgs.superlogical.com may provide. Everything else it publishes
+# is denied by zz-default-deny.pref. Managed by apt-repo-allow; edit with it.
+Package: rex
+Pin: origin "pkgs.superlogical.com"
+Pin-Priority: 500
+
+# Debian ships packages under these names too, but they are different software.
+# Pinned out so Debian's copy can never replace pkgs.superlogical.com's.
+Package: rex
+Pin: release o=Debian
+Pin-Priority: -1

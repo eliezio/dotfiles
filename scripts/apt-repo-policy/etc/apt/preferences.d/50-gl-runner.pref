@@ -1,0 +1,5 @@
+# apt-repo-policy: packages packages.gitlab.com may provide. Everything else it publishes
+# is denied by zz-default-deny.pref. Managed by apt-repo-allow; edit with it.
+Package: gitlab-runner gitlab-runner-helper-images
+Pin: origin "packages.gitlab.com"
+Pin-Priority: 500

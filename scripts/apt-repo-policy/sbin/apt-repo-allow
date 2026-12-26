@@ -2,10 +2,14 @@
 # apt-repo-allow — manage the package allow-list of a third-party repository.
 #
 #   apt-repo-allow --list <host>               packages <host> offers, and whether Debian ships them too
-#   apt-repo-allow <name> <host> <package>...  write /etc/apt/preferences.d/50-<name>.pref (replaces it)
+#   apt-repo-allow [--replace-debian] <name> <host> <package>...
+#                                              write /etc/apt/preferences.d/50-<name>.pref (replaces it)
 #
 # <host> is the hostname in the repository's URIs: line (the "origin" apt pins on).
 # Names Debian also ships are refused: allowing one would let the repo replace it.
+# --replace-debian allows them anyway and pins Debian's copy to -1, for a repo
+# whose package only shares a name with Debian's: dpkg knows packages by name
+# alone, so the two cannot coexist and the repo's must win outright.
 set -eu
 ROOT=${APT_REPO_POLICY_ROOT:-}
 LISTS=${APT_REPO_POLICY_LISTS:-/var/lib/apt/lists}
@@ -24,23 +28,29 @@ if [ "${1:-}" = --list ]; then
 	allowed=$(cat "$ROOT"/etc/apt/preferences.d/*.pref 2>/dev/null |
 		awk -v h="$2" '/^Package:/ { p = $0 } $0 ~ "^Pin:[[:space:]]*origin[[:space:]]+\"?" h "\"?[[:space:]]*$" { n = split(p, w); for (i = 2; i <= n; i++) print w[i] }')
 	for p in $(offered "$2"); do
-		if in_debian "$p"; then s="COLLIDES with Debian (cannot be allowed)"
-		elif grep -qxF "$p" <<<"$allowed"; then s="allowed"
+		if grep -qxF "$p" <<<"$allowed"; then
+			if in_debian "$p"; then s="allowed, replaces Debian's"; else s="allowed"; fi
+		elif in_debian "$p"; then s="COLLIDES with Debian (needs --replace-debian)"
 		else s="blocked"; fi
 		printf '%-40s %s\n' "$p" "$s"
 	done
 	exit 0
 fi
 
-[ $# -ge 3 ] || die "usage: apt-repo-allow <name> <host> <package>...   (or --list <host>)"
+replace=0; [ "${1:-}" = --replace-debian ] && { replace=1; shift; }
+[ $# -ge 3 ] || die "usage: apt-repo-allow [--replace-debian] <name> <host> <package>...   (or --list <host>)"
 name=$1 host=$2; shift 2
 [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "name must be lowercase letters, digits and dashes"
 [[ $host =~ ^[A-Za-z0-9.-]+$ ]]     || die "host must be a bare hostname, e.g. download.docker.com"
 
+replaced=()
 for p; do
 	[[ $p =~ ^[a-z0-9][a-z0-9+.-]+$ ]] || die "'$p' is not a package name (globs are refused: they can match Debian names later)"
-	in_debian "$p" && die "'$p' is shipped by Debian; refusing to let $host provide it"
+	in_debian "$p" || continue
+	[ $replace -eq 1 ] || die "'$p' is shipped by Debian; refusing to let $host provide it (--replace-debian overrides)"
+	replaced+=("$p")
 done
+[ $replace -eq 0 ] || [ ${#replaced[@]} -gt 0 ] || die "--replace-debian given, but Debian ships none of: $*"
 
 out=$ROOT/etc/apt/preferences.d/50-$name.pref
 tmp=$(mktemp)
@@ -50,6 +60,14 @@ cat >"$tmp" <<EOF
 Package: $*
 Pin: origin "$host"
 Pin-Priority: 500
+EOF
+[ ${#replaced[@]} -eq 0 ] || cat >>"$tmp" <<EOF
+
+# Debian ships packages under these names too, but they are different software.
+# Pinned out so Debian's copy can never replace $host's.
+Package: ${replaced[*]}
+Pin: release o=Debian
+Pin-Priority: -1
 EOF
 install -m 644 "$tmp" "$out"; rm -f "$tmp"
 echo "wrote ${out#$ROOT}"
