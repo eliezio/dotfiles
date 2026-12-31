@@ -9,6 +9,9 @@ packages:
     - name: atuin
       description: Improved shell history for zsh, bash, fish and nushell
       mise: aqua:atuinsh/atuin
+    - name: ast-grep
+      description: Code searching, linting, rewriting
+      mise: ast-grep
     - name: bat
       description: Clone of cat(1) with syntax highlighting and Git integration
       mise: aqua:sharkdp/bat
