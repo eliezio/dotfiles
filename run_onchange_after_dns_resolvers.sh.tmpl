@@ -1,0 +1,42 @@
+{{- if eq .os_like "macos" -}}
+#!/usr/bin/env zsh
+set -euo pipefail
+
+# Writes /etc/resolver/<domain> for each domain in .chezmoidata/dns.yaml.
+# chezmoi only manages $HOME, so /etc is handled here via sudo. Files we own
+# carry a marker line; marked files no longer listed are removed.
+# chezmoi re-runs this script whenever the rendered body (i.e. the data) changes.
+
+{{ include "scripts/lib/log.sh" }}
+
+marker='# managed by chezmoi: run_onchange_after_dns_resolvers'
+resolver_dir=/etc/resolver
+nameservers=({{ range .dns.resolver_overrides.nameservers }}{{ . | quote }} {{ end }})
+domains=({{ range .dns.resolver_overrides.domains }}{{ . | quote }} {{ end }})
+
+log_step "Configure $resolver_dir overrides..."
+sudo mkdir -p "$resolver_dir"
+
+content="$marker"
+for ns in $nameservers; do
+  content+=$'\n'"nameserver $ns"
+done
+
+for domain in $domains; do
+  sudo tee "$resolver_dir/$domain" >/dev/null <<< "$content"
+  log_info "$domain -> ${(j:, :)nameservers}"
+done
+
+for file in "$resolver_dir"/*(N.); do
+  if (( ! ${domains[(Ie)${file:t}]} )) && grep -qxF "$marker" "$file"; then
+    sudo rm -f "$file"
+    log_info "removed stale ${file:t}"
+  fi
+done
+
+dscacheutil -flushcache
+sudo killall -HUP mDNSResponder
+log_success "DNS resolver overrides applied"
+
+# vim: ft=zsh
+{{ end -}}

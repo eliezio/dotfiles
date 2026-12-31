@@ -1,0 +1,17 @@
+# macOS per-domain DNS overrides, written to /etc/resolver/<domain> by
+# run_onchange_after_dns_resolvers.sh.tmpl.
+#
+# Use case: the network resolver (Cloudflare for Families) sinkholes some
+# domains to 0.0.0.0 and offers no allow-list. Queries for the domains below
+# bypass it and go straight to the listed nameservers.
+#
+# Removing a domain here removes its /etc/resolver file on the next apply.
+dns:
+  resolver_overrides:
+    nameservers:
+      - 1.1.1.1
+      - 1.0.0.1
+    domains:
+      # Stremio add-ons
+      - strem.io
+      - stremio-addons.netlify.app
