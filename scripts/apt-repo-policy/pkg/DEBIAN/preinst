@@ -1,0 +1,11 @@
+#!/bin/sh
+# Debian proper only: 00-debian.pref pins o=Debian, so on Ubuntu (o=Ubuntu) or
+# any other derivative zz-default-deny.pref would pin the distribution's own
+# archive to -1.
+set -e
+ID=
+. /etc/os-release
+if [ "$ID" != debian ]; then
+	echo "apt-repo-policy: refusing to install on ID=${ID:-unknown}; it is for Debian only" >&2
+	exit 1
+fi

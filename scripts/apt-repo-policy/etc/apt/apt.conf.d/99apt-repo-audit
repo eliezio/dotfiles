@@ -1,3 +1,6 @@
-// apt-repo-policy: audit repository hygiene after every successful update.
+// apt-repo-policy: audit repository hygiene after every successful update, and
+// after every dpkg run (vendor packages may drop a .list file or a key), first
+// converting legacy one-line sources when the result would pass the audit.
 // Warn-only (|| true) so unattended-upgrades is never blocked by it.
-APT::Update::Post-Invoke-Success { "[ -x /usr/local/sbin/apt-repo-audit ] && /usr/local/sbin/apt-repo-audit --hook || true"; };
+APT::Update::Post-Invoke-Success { "[ -x /usr/sbin/apt-repo-audit ] && /usr/sbin/apt-repo-audit --hook || true"; };
+DPkg::Post-Invoke { "[ -x /usr/sbin/apt-repo-modernize ] && /usr/sbin/apt-repo-modernize --hook || true"; };

@@ -10,7 +10,8 @@ Every repository that isn't Debian's must:
 1. **Be a DEB822 `.sources` file** in `/etc/apt/sources.list.d/`. No one-line
    `.list` files, and no third-party lines in `/etc/apt/sources.list`.
 2. **Name its own key** with `Signed-By:`, stored under `/etc/apt/keyrings/` or
-   `/usr/share/keyrings/`. No key may sit in `/etc/apt/trusted.gpg` or
+   `/usr/share/keyrings/`, or inline. An empty `Signed-By:` and `Trusted: yes`
+   are both errors. No key may sit in `/etc/apt/trusted.gpg` or
    `/etc/apt/trusted.gpg.d/`, because APT trusts keys there for *every*
    repository. The only keys allowed there are `debian-archive-*`.
 3. **List its `Components:`**. A flat repository can't be scoped to one component.
@@ -29,20 +30,43 @@ Every repository that isn't Debian's must:
 `apt-repo-audit` checks points 1 to 5, plus the pin files themselves. For
 point 5 it reads apt's effective priorities (`apt-cache policy`), not the pin
 files: a Debian copy pinned below 0 counts as replaced, however it was pinned. It runs
-after every successful `apt update` through `APT::Update::Post-Invoke-Success`.
-It only warns, so it never blocks unattended-upgrades.
+after every successful `apt update` through `APT::Update::Post-Invoke-Success`,
+and after every dpkg run that apt drives, through `DPkg::Post-Invoke`. It only
+warns, so it never blocks unattended-upgrades.
+
+### Legacy sources are converted when safe
+
+Before each of those dpkg-run audits, and when the package is installed,
+`apt-repo-modernize` converts one-line entries in `sources.list` and `*.list` with
+`apt modernize-sources`, keeping the originals as `*.bak`. That command is
+not safe on its own. When it cannot find a key, it writes an empty
+`Signed-By:` and still succeeds. It also silently drops bracket options other
+than `signed-by` and `trusted`, such as `arch=`. So `apt-repo-modernize`
+dry-runs the conversion on a copy of `/etc/apt` and audits the copy. It
+converts for real only if that audit passes and no option would be dropped.
+Otherwise it changes nothing and prints the reason. `modernize-sources` converts
+every file at once, so one bad entry blocks the rest. Fix it by hand, or run
+`apt-repo-modernize` again.
 
 ## Files
 
+Everything except the allow-lists ships in the `apt-repo-policy` package
+(Debian 13+, `Depends: apt (>= 3.0)`).
+
 | Path | Installed to | Role |
 |---|---|---|
-| `etc/apt/preferences.d/00-debian.pref` | `/etc/apt/preferences.d/` | Debian origin at 500 |
-| `etc/apt/preferences.d/zz-default-deny.pref` | `/etc/apt/preferences.d/` | every other origin at -1 |
-| `etc/apt/apt.conf.d/99apt-repo-audit` | `/etc/apt/apt.conf.d/` | runs the audit after `apt update` |
-| `etc/apt/preferences.d/50-*.pref` | `/etc/apt/preferences.d/` | per-repo allow-lists, inert when the repo is absent |
-| `sbin/apt-repo-audit` | `/usr/local/sbin/` | policy checker |
-| `sbin/apt-repo-allow` | `/usr/local/sbin/` | writes `50-<name>.pref` allow-lists |
-| `tests/run.sh` | — | offline tests against fixture trees |
+| `etc/apt/preferences.d/00-debian.pref` | `/etc/apt/preferences.d/` (conffile) | Debian origin at 500 |
+| `etc/apt/preferences.d/zz-default-deny.pref` | `/etc/apt/preferences.d/` (conffile) | every other origin at -1 |
+| `etc/apt/apt.conf.d/99apt-repo-audit` | `/etc/apt/apt.conf.d/` (conffile) | the two apt hooks |
+| `sbin/apt-repo-audit` | `/usr/sbin/` | policy checker |
+| `sbin/apt-repo-allow` | `/usr/sbin/` | writes `50-<name>.pref` allow-lists |
+| `sbin/apt-repo-modernize` | `/usr/sbin/` | guarded `apt modernize-sources` |
+| `pkg/DEBIAN/` | — | control file and maintainer scripts; `preinst` refuses any `ID` but `debian` |
+| `etc/apt/preferences.d/50-*.pref` | `/etc/apt/preferences.d/`, by `install.sh`, not packaged | per-repo allow-lists, inert when the repo is absent |
+| `build.sh` | — | builds `apt-repo-policy_0.<UTC timestamp>_all.deb` with `dpkg-deb` |
+| `install.sh` | — | allow-lists, then build and `apt-get install` |
+| `tests/run.sh` | — | fixture-tree tests for audit and allow |
+| `tests/container.sh` | — | package, hook and modernize tests, run in a Debian 13 container |
 
 The file names matter. Among the catch-all `Package: *` records, the **first
 match wins**, and APT reads `preferences.d` in alphabetical order. So
@@ -116,16 +140,25 @@ Two repositories on the same host, such as Claude Code and Claude Desktop on
 ## Install / test
 
 ```sh
-tests/run.sh          # offline; no root needed
-sudo ./install.sh     # installs, audits; tests are separate
+mise run apt-policy-test   # from the repo root: both test suites in a throwaway debian:13 container
+sudo ./install.sh          # allow-lists, then build and install the package (it audits)
 ```
+
+The tests need GNU `sed` and `apt-cache`, so they don't run on macOS directly.
+
+`apt remove apt-repo-policy` keeps the two catch-all pins, so a removed policy
+still denies third-party packages and the system stays fail-closed. The hooks
+do nothing once the tools are gone. `apt purge` deletes the pins. When an
+upgrade changes a conffile you also edited, the package's version wins and
+yours is saved as `*.dpkg-old` (`install.sh` passes `--force-confnew`).
 
 ## chezmoi
 
 This directory lives in the dotfiles source under `scripts/`, which
 `.chezmoiignore` keeps out of `$HOME`. `run_onchange_after_20_apt_repo_policy.sh.tmpl`
-runs `install.sh` with `sudo` whenever a hashed file changes, on Debian proper
-only. It must not run on Ubuntu: its archive has `o=Ubuntu`, so
+runs `install.sh` with `sudo` whenever a file here changes (outside `tests/`), on
+Debian proper only. It also deletes the `/usr/local/sbin` copies that the
+pre-package `install.sh` left. It must not run on Ubuntu: its archive has `o=Ubuntu`, so
 `zz-default-deny.pref` would pin the whole distribution to -1.
 
 `apt-repo-allow` writes to `/etc`, so after using it copy the result back:
@@ -134,5 +167,5 @@ only. It must not run on Ubuntu: its archive has `o=Ubuntu`, so
 cp /etc/apt/preferences.d/50-<name>.pref scripts/apt-repo-policy/etc/apt/preferences.d/
 ```
 
-A new file also needs a hash line in the run script, or changes to it won't
-re-trigger the install.
+The run script hashes the directory by glob, so new files re-trigger it with no
+edit. Deleting an allow-list here does not delete it from `/etc`.

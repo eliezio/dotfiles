@@ -24,3 +24,7 @@ description = "Launches a clean Manjaro container"
 env = { DOCKER_DEFAULT_PLATFORM = "linux/amd64" }
 dir = "./test/manjaro"
 run = "docker compose --file compose.yaml --file ../compose.mitm.yaml up --detach --force-recreate"
+
+[tasks.apt-policy-test]
+description = "Tests apt-repo-policy (audit, package, modernize guard) in a throwaway Debian 13 container"
+run = "docker run --rm --volume ./scripts/apt-repo-policy:/src:ro debian:13 bash /src/tests/container.sh"

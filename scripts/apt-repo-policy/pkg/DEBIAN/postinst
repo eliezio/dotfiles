@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+# Convert legacy sources if safe, then audit. Warn-only: an existing violation
+# must not leave the package unconfigured.
+if [ "$1" = configure ]; then
+	/usr/sbin/apt-repo-modernize || true
+fi

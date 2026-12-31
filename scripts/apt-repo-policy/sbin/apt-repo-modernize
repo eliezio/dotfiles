@@ -1,0 +1,55 @@
+#!/bin/bash
+# apt-repo-modernize — convert legacy one-line sources (sources.list, *.list) to
+# DEB822 with `apt modernize-sources`, but only when the result passes apt-repo-audit.
+# Otherwise change nothing and say why. Always exits 0: it runs from apt hooks.
+#
+#   --hook   quiet when there is nothing to convert; used by DPkg::Post-Invoke
+#
+# Then runs apt-repo-audit, so one hook covers both.
+#
+# The guard exists because modernize-sources, given an entry whose key it cannot
+# find, writes an empty Signed-By: and exits 0, and it silently drops bracket
+# options other than signed-by and trusted (e.g. arch=). It converts every file
+# at once, so one unsafe entry blocks the whole conversion.
+set -u
+HOOK=0; [ "${1:-}" = --hook ] && HOOK=1
+AUDIT=$(dirname "$0")/apt-repo-audit
+audit() { if [ $HOOK -eq 1 ]; then "$AUDIT" --hook; else "$AUDIT"; fi; }
+
+# Files holding at least one active one-line entry.
+legacy=()
+for f in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+	[ -f "$f" ] && grep -qE '^[[:space:]]*deb(-src)?[[:space:]]' "$f" && legacy+=("$f")
+done
+if [ ${#legacy[@]} -eq 0 ]; then
+	[ $HOOK -eq 1 ] || echo "apt-repo-modernize: nothing to convert"
+	audit; exit 0
+fi
+
+skip() {
+	echo "apt-repo-modernize: not converting ${legacy[*]}: $1" >&2
+	audit; exit 0
+}
+
+# Options modernize-sources would drop.
+dropped=$(awk '/^[[:space:]]*deb(-src)?[[:space:]]+\[/ {
+		s = $0; sub(/^[^[]*\[/, "", s); sub(/\].*/, "", s)
+		n = split(s, o, /[[:space:]]+/)
+		for (i = 1; i <= n; i++) if (o[i] != "" && o[i] !~ /^(signed-by|trusted)=/) print FILENAME ": " o[i]
+	}' "${legacy[@]}")
+[ -z "$dropped" ] || skip "modernize-sources would drop these options; convert by hand:
+$dropped"
+
+# Dry run on a copy of /etc/apt, then audit the copy.
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/etc"; cp -a /etc/apt "$tmp/etc/apt"
+apt -o Dir::Etc="$tmp/etc/apt" -y modernize-sources </dev/null >/dev/null 2>&1 ||
+	skip "'apt modernize-sources' failed on a copy of /etc/apt"
+if ! errors=$(APT_REPO_POLICY_ROOT=$tmp "$AUDIT" --hook 2>&1); then
+	skip "the result would fail the audit:
+$errors"
+fi
+
+apt -y modernize-sources </dev/null >/dev/null 2>&1 || skip "'apt modernize-sources' failed"
+echo "apt-repo-modernize: converted ${legacy[*]} to DEB822 (originals kept as *.bak)"
+audit; exit 0

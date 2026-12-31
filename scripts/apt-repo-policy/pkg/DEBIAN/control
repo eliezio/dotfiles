@@ -1,0 +1,14 @@
+Package: apt-repo-policy
+Version: @VERSION@
+Architecture: all
+Maintainer: dotfiles <root@localhost>
+Section: admin
+Priority: optional
+Depends: apt (>= 3.0)
+Description: default-deny pins and audit for third-party APT repositories
+ Every non-Debian origin is pinned to -1 until apt-repo-allow names the
+ packages it may provide. apt-repo-audit checks that third-party sources are
+ DEB822, scoped and signed by their own key; apt-repo-modernize converts
+ legacy one-line sources when the result passes the audit. Both run from apt
+ hooks and only warn. Debian only: on a derivative the default-deny pin would
+ block the distribution's own archive.

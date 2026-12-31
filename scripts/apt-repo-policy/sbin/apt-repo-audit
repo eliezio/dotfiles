@@ -39,6 +39,8 @@ if [ -f "$ETC/sources.list" ]; then
 		h=$(uri_host "$uri"); debian_host "$h" ||
 			err "/etc/apt/sources.list: third-party entry $h; move it to sources.list.d/<name>.sources"
 	done < <(awk '/^[[:space:]]*deb(-src)?[[:space:]]/ { for (i = 2; i <= NF; i++) if ($i !~ /^\[/ && $i !~ /\]$/ && $i ~ /:\/\//) { print $i; break } }' "$ETC/sources.list")
+	grep -qE '^[[:space:]]*deb(-src)?[[:space:]]+\[[^]]*trusted=yes' "$ETC/sources.list" &&
+		err "/etc/apt/sources.list: an entry has [trusted=yes], which turns off signature checks"
 fi
 
 # --- 2. global trust -------------------------------------------------------
@@ -53,18 +55,22 @@ done
 [ -f "$ETC/preferences.d/zz-default-deny.pref" ] || err "zz-default-deny.pref missing: new repositories are no longer denied by default"
 
 # --- 4. each DEB822 stanza -------------------------------------------------
-# Emits one line per enabled stanza: file|uris|signed-by|components (\x1f-separated:
-# a whitespace IFS would collapse empty fields)
+# Emits one line per enabled stanza: file|uris|signed-by|components|trusted
+# (\x1f-separated: a whitespace IFS would collapse empty fields).
+# signed-by is EMPTY for a bare "Signed-By:" (what `apt modernize-sources` writes
+# when it cannot find the key), INLINE when a key block follows on continuation lines.
 parse() {
 	awk -v OFS='\037' '
-		function flush() { if (uris != "" && enabled != "no") print file, uris, sb, comp; uris = sb = comp = ""; enabled = "yes" }
+		function flush() { if (uris != "" && enabled != "no") print file, uris, sb, comp, trusted; uris = sb = comp = trusted = ""; enabled = "yes" }
 		BEGIN { enabled = "yes" }
 		FNR == 1 { flush(); file = FILENAME }   # a file end also ends a stanza
 		/^[[:space:]]*#/ { next }
 		/^[[:space:]]*$/ { flush(); next }
 		/^[^[:space:]]/ { key = tolower($0); sub(/:.*/, "", key); val = $0; sub(/^[^:]*:[[:space:]]*/, "", val) }
 		key == "uris"       { uris = val }
-		key == "signed-by"  { sb = (val == "" ? "INLINE" : val) }   # empty value = inline key block follows
+		/^[[:space:]]+[^[:space:]]/ { if (key == "signed-by" && sb == "EMPTY") sb = "INLINE"; next }
+		key == "signed-by"  { sb = (val == "" ? "EMPTY" : val) }
+		key == "trusted"    { trusted = tolower(val) }
 		key == "components" { comp = val }
 		key == "enabled"    { enabled = tolower(val) }
 		END { flush() }' "$@"
@@ -74,7 +80,7 @@ declare -A hosts=()
 shopt -s nullglob
 srcs=("$ETC"/sources.list.d/*.sources)
 if [ ${#srcs[@]} -gt 0 ]; then
-	while IFS=$'\037' read -r file uris sb comp; do
+	while IFS=$'\037' read -r file uris sb comp trusted; do
 		f=${file#$ROOT}
 		for uri in $uris; do
 			h=$(uri_host "$uri"); debian_host "$h" && continue
@@ -82,12 +88,16 @@ if [ ${#srcs[@]} -gt 0 ]; then
 			case $uri in http://*) warn "$f: $h uses plain http (signatures still protect content, not metadata privacy)";; esac
 		done
 		[ -n "$comp" ] || err "$f: no Components: (flat repos cannot be scoped; avoid them)"
+		[ "$trusted" = yes ] && err "$f: Trusted: yes turns off signature checks"
 		case $sb in
+			EMPTY)  err "$f: empty Signed-By: — apt falls back to global trust (left by 'apt modernize-sources' when it cannot find the key)" ;;
 			"")     err "$f: no Signed-By: — repository would be verified by any globally trusted key" ;;
 			INLINE) ;;
 			*)      for k in $sb; do
 				        case $k in /etc/apt/trusted.gpg*) err "$f: Signed-By points into global trust ($k)";; esac
-				        [ -f "$ROOT$k" ] || err "$f: Signed-By file $k does not exist"
+				        # Under APT_REPO_POLICY_ROOT only /etc/apt is relocated; other key paths are real.
+				        case $k in /etc/apt/*) kp=$ROOT$k;; *) kp=$k;; esac
+				        [ -f "$kp" ] || err "$f: Signed-By file $k does not exist"
 			        done ;;
 		esac
 	done < <(parse "${srcs[@]}")

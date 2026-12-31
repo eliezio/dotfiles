@@ -66,6 +66,25 @@ fixture nosig;     sed -i '/Signed-By/d' $R/etc/apt/sources.list.d/acme.sources
 fixture badsig;    sed -i 's|keyrings/acme.asc|trusted.gpg.d/acme.asc|' $R/etc/apt/sources.list.d/acme.sources
                    expect 1 'points into global trust' "Signed-By into trusted.gpg.d is rejected" -- audit
 
+# `apt modernize-sources` writes an empty Signed-By: when it cannot find the key;
+# apt then falls back to global trust, so this is the same hole as no Signed-By.
+fixture emptysig;  sed -i 's|^Signed-By:.*|Signed-By: |' $R/etc/apt/sources.list.d/acme.sources
+                   expect 1 'empty Signed-By' "empty Signed-By (modernize-sources output) is rejected" -- audit
+
+fixture inline;    sed -i 's|^Signed-By:.*|Signed-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n -----END PGP PUBLIC KEY BLOCK-----|' $R/etc/apt/sources.list.d/acme.sources
+                   expect 0 'OK (1 third-party' "inline key block under Signed-By passes" -- audit
+
+fixture trusted;   printf 'Trusted: yes\n' >>$R/etc/apt/sources.list.d/acme.sources
+                   expect 1 'Trusted: yes' "Trusted: yes (signature checks off) is rejected" -- audit
+
+fixture trustedmain; printf 'deb [trusted=yes] http://deb.debian.org/debian/ sid main\n' >>$R/etc/apt/sources.list
+                   expect 1 'trusted=yes' "[trusted=yes] in sources.list is rejected, even for Debian" -- audit
+
+# Under APT_REPO_POLICY_ROOT only /etc/apt is copied into the fixture; a key elsewhere
+# (e.g. /usr/share/keyrings) is looked up on the real filesystem.
+fixture outside;   touch $WORK/outside.asc; sed -i "s|^Signed-By:.*|Signed-By: $WORK/outside.asc|" $R/etc/apt/sources.list.d/acme.sources
+                   expect 0 'OK (1 third-party' "Signed-By outside /etc/apt resolves on the real filesystem" -- audit
+
 fixture nokey;     rm $R/etc/apt/keyrings/acme.asc
                    expect 1 'does not exist' "missing keyring file is rejected" -- audit
 
